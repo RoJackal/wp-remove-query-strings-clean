@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 define('ABSPATH', __DIR__);
 $GLOBALS['wprqsfsr_admin'] = false;
 $GLOBALS['wprqsfsr_filters'] = [];
@@ -22,35 +23,62 @@ function wp_parse_url(string $url, int $component = -1): string|int|array|false|
     }
     return parse_url($url, $component);
 }
+function fail(string $message): never
+{
+    fwrite(STDERR, 'FAIL: ' . $message . PHP_EOL);
+    exit(1);
+}
 require_once __DIR__ . '/../wp-remove-query-strings-from-static-resources/inc/classes/class-wprqsfsr-core.php';
+$GLOBALS['wprqsfsr_admin'] = true;
+(new Wprqsfsr_Core())->register();
+if ($GLOBALS['wprqsfsr_filters'] !== []) {
+    fail('filters must not be registered in wp-admin');
+}
+$GLOBALS['wprqsfsr_admin'] = false;
 $filter = new Wprqsfsr_Core();
+$filter->register();
+$expectedHooks = ['script_loader_src', 'style_loader_src', 'script_module_loader_src'];
+if (array_keys($GLOBALS['wprqsfsr_filters']) !== $expectedHooks) {
+    fail('expected hooks: ' . implode(', ', $expectedHooks));
+}
 $tests = [
     ['https://example.com/app.css?ver=1', 'https://example.com/app.css'],
     ['https://example.com/app.CSS?ver=1', 'https://example.com/app.CSS'],
     ['https://EXAMPLE.COM/app.js?v=2', 'https://EXAMPLE.COM/app.js'],
+    ['HTTPS://example.com/app.js?v=2', 'HTTPS://example.com/app.js'],
+    ['http://example.com/app.min.js?ver=6.9', 'http://example.com/app.min.js'],
+    ['https://example.com/view.mjs?ver=1', 'https://example.com/view.mjs'],
+    ['https://example.com:8443/app.css?ver=1', 'https://example.com:8443/app.css'],
+    ['https://user@example.com/app.css?ver=1', 'https://user@example.com/app.css'],
     ['//example.com/app.js?ver=1', '//example.com/app.js'],
     ['/wp-content/app.css?ver=1', '/wp-content/app.css'],
     ['wp-content/app.js?ver=1', 'wp-content/app.js'],
-    ['https://cdn.example.net/app.css?ver=1', 'https://cdn.example.net/app.css?ver=1'],
-    ['https://example.com/app.php?ver=1', 'https://example.com/app.php?ver=1'],
-    ['https://example.com/app.css', 'https://example.com/app.css'],
     ['https://example.com/app.css?ver=1#fragment', 'https://example.com/app.css'],
+    ['https://cdn.example.net/app.css?ver=1', 'https://cdn.example.net/app.css?ver=1'],
+    ['//cdn.example.net/app.js?ver=1', '//cdn.example.net/app.js?ver=1'],
+    ['https://example.com.evil.net/app.js?ver=1', 'https://example.com.evil.net/app.js?ver=1'],
+    ['https://evil.net/example.com/app.js?ver=1', 'https://evil.net/example.com/app.js?ver=1'],
+    ['data:text/css;x=a.css?ver=1', 'data:text/css;x=a.css?ver=1'],
+    ['https://example.com/app.php?ver=1', 'https://example.com/app.php?ver=1'],
+    ['https://example.com/app.json?ver=1', 'https://example.com/app.json?ver=1'],
+    ['https://example.com/app.scss?ver=1', 'https://example.com/app.scss?ver=1'],
+    ['https://example.com/app.css', 'https://example.com/app.css'],
+    ['.js?x', '.js'],
+    ['js?x', 'js?x'],
+    ['', ''],
 ];
 foreach ($tests as [$source, $expected]) {
     $actual = $filter->removeQueryString($source);
     if ($actual !== $expected) {
-        fwrite(STDERR, "FAIL: {$source}
-Expected: {$expected}
-Actual: {$actual}
-");
-        exit(1);
+        fail("{$source}" . PHP_EOL . "Expected: {$expected}" . PHP_EOL . "Actual: {$actual}");
     }
 }
-if (count($GLOBALS['wprqsfsr_filters']) !== 2) {
-    fwrite(STDERR, "FAIL: expected two WordPress filters.
-");
-    exit(1);
+foreach ([false, null, 0, ['x']] as $passthrough) {
+    if ($filter->removeQueryString($passthrough) !== $passthrough) {
+        fail('non-string values must pass through unchanged: ' . var_export($passthrough, true));
+    }
 }
+$GLOBALS['wprqsfsr_filters']['style_loader_src'][0]('https://example.com/app.css?ver=1');
 final class LegacyFilter
 {
     public function removeQueryString(string $source): string
@@ -69,52 +97,47 @@ final class LegacyFilter
         return $source;
     }
 }
-$legacy = new LegacyFilter();
 $sources = [
-    'https://example.com/app.css?ver=1',
-    'https://example.com/app.CSS?ver=1',
-    'https://example.com/app.js?v=2',
+    'https://example.com/wp-content/themes/kadence/assets/css/global.min.css?ver=1.2.3',
+    'https://example.com/wp-includes/js/jquery/jquery.min.js?ver=3.7.1',
+    'https://example.com/wp-content/plugins/a/app.js?ver=2',
+    'https://example.com/wp-includes/css/dist/block-library/style.min.css?ver=6.9',
     '//example.com/app.js?ver=1',
     '/wp-content/app.css?ver=1',
-    'wp-content/app.js?ver=1',
     'https://cdn.example.net/app.css?ver=1',
     'https://example.com/app.php?ver=1',
     'https://example.com/app.css',
-    'https://example.com/app.css?ver=1#fragment',
+    'https://fonts.googleapis.com/css2?family=Inter',
 ];
-$iterations = 100000;
-$benchmark = static function (callable $callback) use ($sources, $iterations): array {
+$iterations = 50000;
+$rounds = 5;
+$benchmark = static function (callable $callback) use ($sources, $iterations, $rounds): array {
+    $best = PHP_FLOAT_MAX;
     $checksum = 0;
-    $start = hrtime(true);
-    for ($iteration = 0; $iteration < $iterations; $iteration++) {
-        foreach ($sources as $source) {
-            $checksum += strlen($callback($source));
+    for ($round = 0; $round < $rounds; $round++) {
+        $checksum = 0;
+        $start = hrtime(true);
+        for ($iteration = 0; $iteration < $iterations; $iteration++) {
+            foreach ($sources as $source) {
+                $checksum += strlen($callback($source));
+            }
         }
+        $best = min($best, (hrtime(true) - $start) / 1000000);
     }
-    return [(hrtime(true) - $start) / 1000000, $checksum];
+    return [$best, $checksum];
 };
-for ($iteration = 0; $iteration < 1000; $iteration++) {
-    $filter->removeQueryString($sources[$iteration % count($sources)]);
-    $legacy->removeQueryString($sources[$iteration % count($sources)]);
+$legacy = new LegacyFilter();
+foreach ($sources as $source) {
+    if ($filter->removeQueryString($source) !== $legacy->removeQueryString($source)) {
+        fail("current and legacy implementations differ for {$source}");
+    }
 }
-[$optimizedMilliseconds, $optimizedChecksum] = $benchmark([$filter, 'removeQueryString']);
-[$legacyMilliseconds, $legacyChecksum] = $benchmark([$legacy, 'removeQueryString']);
-if ($optimizedChecksum !== $legacyChecksum) {
-    fwrite(STDERR, "FAIL: benchmark implementations produced different results.
-");
-    exit(1);
-}
-$ratio = $legacyMilliseconds / $optimizedMilliseconds;
-printf("PASS: %d behavioural cases
-", count($tests));
-printf("Optimized: %.2f ms
-", $optimizedMilliseconds);
-printf("Legacy: %.2f ms
-", $legacyMilliseconds);
-printf("Speed ratio: %.2fx
-", $ratio);
-if ($optimizedMilliseconds > $legacyMilliseconds * 1.10) {
-    fwrite(STDERR, "FAIL: optimized implementation is slower than the legacy implementation.
-");
-    exit(1);
+[$currentMilliseconds] = $benchmark([$filter, 'removeQueryString']);
+[$legacyMilliseconds] = $benchmark([$legacy, 'removeQueryString']);
+printf('PASS: %d behavioural cases' . PHP_EOL, count($tests) + 4);
+printf('Current: %.2f ms (best of %d)' . PHP_EOL, $currentMilliseconds, $rounds);
+printf('Legacy: %.2f ms (best of %d)' . PHP_EOL, $legacyMilliseconds, $rounds);
+printf('Speed ratio: %.2fx' . PHP_EOL, $legacyMilliseconds / $currentMilliseconds);
+if ($currentMilliseconds > $legacyMilliseconds) {
+    fail('current implementation is slower than the legacy implementation');
 }

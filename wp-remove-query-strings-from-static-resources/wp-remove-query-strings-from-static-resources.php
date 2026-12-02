@@ -2,8 +2,8 @@
 /**
  * Plugin Name: WP Remove Query Strings Clean
  * Plugin URI: https://github.com/RoJackal/wp-remove-query-strings-clean
- * Description: Removes query strings from local CSS and JavaScript resources while leaving external and non-static resources unchanged.
- * Version: 2.5.0
+ * Description: Removes query strings from local CSS, JavaScript and script module resources while leaving external and non-static resources unchanged.
+ * Version: 2.6.0
  * Author: Rinku Yadav; maintained by RoJackal
  * Update URI: https://github.com/RoJackal/wp-remove-query-strings-clean
  * License: GPLv2 or later
@@ -16,7 +16,10 @@
 if (!defined('ABSPATH')) {
     exit;
 }
+if (is_admin()) {
+    return;
+}
 require_once __DIR__ . '/inc/classes/class-wprqsfsr-core.php';
 add_action('plugins_loaded', static function (): void {
-    new Wprqsfsr_Core();
+    (new Wprqsfsr_Core())->register();
 });
