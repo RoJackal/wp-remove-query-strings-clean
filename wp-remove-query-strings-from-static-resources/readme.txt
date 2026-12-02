@@ -1,7 +1,7 @@
 === WP Remove Query Strings Clean ===
 Contributors: rinkuyadav999, rojackal
 Tags: query strings, static resources, CSS, JavaScript, caching
-Stable tag: 2.5.0
+Stable tag: 2.6.0
 Requires at least: 5.0
 Tested up to: 7.0
 Requires PHP: 8.5
@@ -22,7 +22,7 @@ The plugin preserves the original GPLv2-or-later licence and upstream attributio
 
 == Features ==
 
-* Removes query strings from local CSS and JavaScript resource URLs.
+* Removes query strings from local CSS and JavaScript resource URLs, including script modules (`.mjs` and WordPress 6.5+ script modules).
 * Ignores external resources.
 * Ignores non-CSS and non-JavaScript URLs.
 * Runs only on the public-facing site.
@@ -40,6 +40,17 @@ The plugin preserves the original GPLv2-or-later licence and upstream attributio
 WordPress version query strings normally provide cache busting. After updating themes, plugins, CSS, or JavaScript, purge all relevant caches so visitors receive the current files.
 
 == Changelog ==
+
+= 2.6.0 =
+
+* Fixed a possible fatal TypeError when another plugin passes a non-string value (false, null, array) through the loader filters; such values now pass through unchanged.
+* Added strict types and a readonly final class; hook registration moved out of the constructor into register().
+* Skips loading the class entirely in wp-admin.
+* Added support for the `script_module_loader_src` filter (WordPress 6.5+) and `.mjs` files.
+* Added a hostname fast path that avoids URL parsing for absolute URLs on the site host; ports, user info and other edge cases still fall back to wp_parse_url().
+* Relative URLs that carry a URI scheme (for example `data:`) are no longer treated as local.
+* Extension checks use substr_compare() without temporary substrings, with an early single-character reject.
+* Expanded the test suite (28 cases, admin gating, hook list, non-string pass-through) and made the benchmark use best-of-five timing.
 
 = 2.5.0 =
 
